@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [2.0.2] - 2026-12-11
+
+### Fixed
+
+- Redirect from the site root again when Blitz has cached it. Since 2.0.0 the redirect ran after Blitz had already served the cached page, so every visitor got the primary site's homepage whatever their browser language. The module now redirects during application init, ahead of Blitz, and still leaves Craft's CP resources alone.
+
 ## [2.0.1] - 2026-11-19
 
 ### Fixed
