@@ -8,6 +8,7 @@ use craft\web\Application;
 use craft\web\Request;
 use craft\web\Response;
 use Noo\CraftLocaleRedirect\Module;
+use yii\base\Event;
 
 beforeAll(function () {
     require_once dirname(__DIR__) . '/vendor/craftcms/cms/lib/yii2/Yii.php';
@@ -50,14 +51,33 @@ beforeEach(function () {
 });
 
 afterEach(function () {
+    Event::offAll();
     Craft::$app = null;
 });
 
-it('defers to Craft resource processing during application init', function () {
+it('leaves CP resources for Craft to serve after init', function (string $resourceBaseUrl) {
+    $this->app->getConfig()->getGeneral()->resourceBaseUrl = $resourceBaseUrl;
+    $this->request->method('getIsSiteRequest')->willReturn(true);
+    $this->request->method('getMethod')->willReturn('GET');
+    $this->request->method('getQueryString')->willReturn('');
     $this->request->setUrl('/shop/custom-resources/theme.css');
-    $this->request->expects($this->never())->method('getIsSiteRequest');
+    $this->app->expects($this->never())->method('end');
     $this->app->trigger(Application::EVENT_INIT);
-    expect($this->app->hasEventHandlers(Application::EVENT_BEFORE_REQUEST))->toBeTrue();
+    expect($this->response->getHeaders()->has('Location'))->toBeFalse();
+})->with(['/shop/custom-resources', 'https://cdn.test/custom-resources/']);
+
+it('redirects before class-level init handlers such as Blitz serve a cached page', function () {
+    $this->request->method('getIsSiteRequest')->willReturn(true);
+    $this->request->method('getMethod')->willReturn('GET');
+    $this->request->method('getQueryString')->willReturn('');
+    $this->request->getHeaders()->set('Accept-Language', 'fil');
+    $locationSeenByCache = false;
+    Event::on(Application::class, Application::EVENT_INIT, function () use (&$locationSeenByCache) {
+        $locationSeenByCache = $this->response->getHeaders()->get('Location');
+    });
+    $this->app->expects($this->once())->method('end');
+    $this->app->trigger(Application::EVENT_INIT);
+    expect($locationSeenByCache)->toBe('/shop/fil/');
 });
 
 it('emits a private origin-relative redirect preserving path bytes and non-routing query fields', function () {
@@ -66,7 +86,7 @@ it('emits a private origin-relative redirect preserving path bytes and non-routi
     $this->request->method('getQueryString')->willReturn('route=News&tag=a&route=News&tag=b');
     $this->request->setUrl('/shop/DE/News/a%3Fb/c++/100%25/a%2Fb?tag=a&tag=b');
     $this->app->expects($this->once())->method('end')->with(0, $this->response);
-    $this->app->trigger(Application::EVENT_BEFORE_REQUEST);
+    $this->app->trigger(Application::EVENT_INIT);
     expect($this->response->getStatusCode())->toBe(301)
         ->and($this->response->getHeaders()->get('Location'))->toBe('/shop/de/News/a%3Fb/c++/100%25/a%2Fb?tag=a&tag=b')
         ->and($this->response->getHeaders()->get('Cache-Control'))->toBe('private, no-store');
@@ -78,7 +98,7 @@ it('leaves dist assets to Craft without swallowing similarly named pages', funct
     $this->request->method('getQueryString')->willReturn('');
     $this->request->setUrl('/shop' . $path);
     $this->app->expects($location === null ? $this->never() : $this->once())->method('end');
-    $this->app->trigger(Application::EVENT_BEFORE_REQUEST);
+    $this->app->trigger(Application::EVENT_INIT);
     expect($this->response->getHeaders()->get('Location'))->toBe($location);
 })->with([
     ['/dist', null],
@@ -93,7 +113,7 @@ it('negotiates a three-letter language and retains other Vary headers', function
     $this->request->getHeaders()->set('Accept-Language', 'fil-PH');
     $this->settings = ['only' => ['fil_PH']];
     $this->response->getHeaders()->set('Vary', 'Origin');
-    $this->app->trigger(Application::EVENT_BEFORE_REQUEST);
+    $this->app->trigger(Application::EVENT_INIT);
     expect($this->response->getStatusCode())->toBe(302)
         ->and($this->response->getHeaders()->get('Location'))->toBe('/shop/fil/')
         ->and($this->response->getHeaders()->get('Vary', null, false))->toBe(['Origin', 'Accept-Language']);
@@ -107,7 +127,7 @@ it('varies an actual root page whether negotiated or explicitly selected', funct
     $this->settings = ['bypassParam' => 'choose'];
     $this->request->setQueryParams($bypass ? ['choose' => 'off'] : []);
     $this->app->expects($this->never())->method('end');
-    $this->app->trigger(Application::EVENT_BEFORE_REQUEST);
+    $this->app->trigger(Application::EVENT_INIT);
     expect($this->response->getStatusCode())->toBe(200)
         ->and($this->response->getHeaders()->get('Vary'))->toBe('Accept-Language')
         ->and($this->response->getHeaders()->has('Location'))->toBeFalse();
@@ -124,6 +144,6 @@ it('leaves ineligible requests untouched', function (string $skip) {
         $this->request->setUrl('/shop/index.php');
     }
     $this->app->expects($this->never())->method('end');
-    $this->app->trigger(Application::EVENT_BEFORE_REQUEST);
+    $this->app->trigger(Application::EVENT_INIT);
     expect($this->response->getHeaders()->has('Location'))->toBeFalse();
 })->with(['cp', 'action', 'preview', 'live', 'post', 'excluded', 'script']);
