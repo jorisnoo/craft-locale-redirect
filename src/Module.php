@@ -18,8 +18,10 @@ class Module extends BaseModule
 
         $app = Craft::$app;
         if ($app instanceof Application) {
-            // Craft handles CP resources during init, before this event runs.
-            $app->on(Application::EVENT_BEFORE_REQUEST, fn () => $this->handleRedirect($app));
+            // Redirect during init, through an instance-level handler: Yii runs those before
+            // class-level ones, such as the one Blitz serves cached pages from. Waiting for
+            // EVENT_BEFORE_REQUEST lets Blitz answer a cached root page before we can redirect.
+            $app->onInit(fn () => $this->handleRedirect($app));
         }
     }
 
@@ -58,7 +60,7 @@ class Module extends BaseModule
         // and literal plus signs. Keep the client-visible path and mount intact.
         $path = explode('?', $request->getUrl(), 2)[0];
         $base = rtrim($request->getBaseUrl(), '/');
-        if (str_starts_with($path . '/', $request->getScriptUrl() . '/')) {
+        if (str_starts_with($path . '/', $request->getScriptUrl() . '/') || $this->isResourceRequest($app, $path, $base)) {
             return;
         }
         $response = $app->getResponse();
@@ -107,6 +109,23 @@ class Module extends BaseModule
         $response->format = Response::FORMAT_RAW;
         $response->setStatusCode($decision->statusCode);
         $app->end(0, $response);
+    }
+
+    /**
+     * Craft serves CP resources after init, so leave them for it to handle.
+     * The resource base URL usually includes the mount, but accept it either way.
+     */
+    private function isResourceRequest(Application $app, string $path, string $base): bool
+    {
+        $resourceBase = Craft::getAlias($app->getConfig()->getGeneral()->resourceBaseUrl, false);
+        $resourceBase = is_string($resourceBase) ? parse_url($resourceBase, PHP_URL_PATH) : null;
+        if (!is_string($resourceBase) || ($resourceBase = rtrim($resourceBase, '/')) === '') {
+            return false;
+        }
+
+        $mountRelative = str_starts_with($path . '/', $base . '/') ? substr($path, strlen($base)) : $path;
+
+        return str_starts_with($path . '/', $resourceBase . '/') || str_starts_with($mountRelative . '/', $resourceBase . '/');
     }
 
     /**
