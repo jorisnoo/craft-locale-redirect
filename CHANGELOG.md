@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [2.0.3] - 2026-12-14
+
+### Fixed
+
+- Only redirect a locale prefix to its configured spelling on the site that owns it. A prefix registered on another host or port no longer causes a permanent redirect.
+
 ## [2.0.2] - 2026-12-11
 
 ### Fixed

@@ -619,3 +619,14 @@ it('lets sites opt out of 301s and exclude path subtrees', function () {
         ->and(resolve(['rawPath' => '/favicon.ico']))->toBeNull()
         ->and(resolve(['rawPath' => '/.well-known/site']))->toBeNull();
 });
+
+it('only canonicalizes prefix casing for the current configured host and port', function (string $other) {
+    $request = [
+        'rawPath' => '/FR/News',
+        'localeUrlMap' => ['fr' => [$other]],
+    ];
+    expect(resolve($request))->toBeNull();
+
+    $request['localeUrlMap']['fr'][] = 'http://example.test/Fr/';
+    expect(resolve($request)?->url)->toBe('/Fr/News');
+})->with(['http://other.test/fr/', 'http://example.test:8080/fr/']);
