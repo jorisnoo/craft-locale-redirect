@@ -69,6 +69,11 @@ class Module extends BaseModule
         }
         $response = $app->getResponse();
         if (rtrim($path, '/') === $base) {
+            // A site token names the site to show, such as a disabled one an editor is
+            // checking. Negotiating a language would send it to another site's address.
+            if ($request->getSiteToken() !== null) {
+                return;
+            }
             // Both the negotiated redirect and the root page vary by language.
             $response->getHeaders()->add('Vary', 'Accept-Language');
             $bypass = $config['bypassParam'] ?? 'localeRedirect';

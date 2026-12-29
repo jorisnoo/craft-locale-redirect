@@ -61,19 +61,20 @@ class RedirectResolver
         if (!$isLocaleMatch) {
             $lowerPath = strtolower($rawPath);
             $foreignPrefix = false;
-            foreach ($localeUrlMap as $urls) {
-                foreach ($urls as $url) {
-                    $prefix = rtrim(self::pathOf($url), '/');
-                    if ($prefix === '' || $prefix === $mount || !str_starts_with($lowerPath . '/', strtolower($prefix) . '/')) {
-                        continue;
-                    }
-                    if (!self::isOnHost($url, $currentHost)) {
-                        $foreignPrefix = true;
-                        continue;
-                    }
-                    $canonical = $prefix . substr($rawPath, strlen($prefix));
-                    return $canonical === $rawPath ? null : new RedirectDecision($canonical, 301, false);
+            // The current site can be missing from the map: a site token selects a disabled
+            // site, which Craft leaves out of the site list. Its prefix is still its own;
+            // prepending it again would loop.
+            foreach ([...array_merge([], ...array_values($localeUrlMap)), $currentSiteBaseUrl] as $url) {
+                $prefix = rtrim(self::pathOf($url), '/');
+                if ($prefix === '' || $prefix === $mount || !str_starts_with($lowerPath . '/', strtolower($prefix) . '/')) {
+                    continue;
                 }
+                if (!self::isOnHost($url, $currentHost)) {
+                    $foreignPrefix = true;
+                    continue;
+                }
+                $canonical = $prefix . substr($rawPath, strlen($prefix));
+                return $canonical === $rawPath ? null : new RedirectDecision($canonical, 301, false);
             }
             // Other editions own these routes. Never rewrite their casing here.
             if ($foreignPrefix) {

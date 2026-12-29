@@ -630,3 +630,39 @@ it('only canonicalizes prefix casing for the current configured host and port', 
     $request['localeUrlMap']['fr'][] = 'http://example.test/Fr/';
     expect(resolve($request)?->url)->toBe('/Fr/News');
 })->with(['http://other.test/fr/', 'http://example.test:8080/fr/']);
+
+it('keeps the current site prefix canonical when the site list leaves that site out', function () {
+    // A site token selects a disabled site, which Craft omits from the front-end site list.
+    $disabled = [
+        'currentSiteBaseUrl' => 'http://example.test/en/',
+        'localeUrlMap' => ['de' => ['http://example.test/de/']],
+    ];
+
+    expect(resolve($disabled + ['rawPath' => '/en/foo']))->toBeNull();
+    expect(resolve($disabled + ['rawPath' => '/en/']))->toBeNull();
+    expect(resolve($disabled + ['rawPath' => '/en']))->toBeNull();
+    expect(resolve($disabled + ['rawPath' => '/EN/Foo'])->url)->toBe('/en/Foo');
+    expect(resolve($disabled + ['rawPath' => '/foo'])->url)->toBe('/en/foo');
+    expect(resolve($disabled + ['rawPath' => '/de/foo']))->toBeNull();
+});
+
+it('keeps the current site prefix canonical when only another host lists it', function () {
+    $shared = [
+        'currentSiteBaseUrl' => 'http://example.test/en/',
+        'localeUrlMap' => ['de' => ['http://example.test/de/'], 'en' => ['http://other.test/en/']],
+    ];
+
+    expect(resolve($shared + ['rawPath' => '/en/foo']))->toBeNull();
+    expect(resolve($shared + ['rawPath' => '/EN/foo'])->url)->toBe('/en/foo');
+});
+
+it('does not offer a site missing from the site list at the root', function () {
+    $decision = resolve([
+        'rawPath' => '/',
+        'acceptLanguage' => 'en',
+        'currentSiteBaseUrl' => 'http://example.test/en/',
+        'localeUrlMap' => ['de' => ['http://example.test/de/']],
+    ]);
+
+    expect($decision->url)->toBe('/de/');
+});
