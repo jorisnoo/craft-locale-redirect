@@ -4,6 +4,7 @@ use craft\config\GeneralConfig;
 use craft\models\Site;
 use craft\services\Config;
 use craft\services\Sites;
+use craft\services\Tokens;
 use craft\web\Application;
 use craft\web\Request;
 use craft\web\Response;
@@ -43,9 +44,11 @@ beforeEach(function () {
     $this->currentSite = new Site(['handle' => 'german', 'language' => 'de-CH', 'baseUrl' => 'https://example.test/shop/de/']);
     $fil = new Site(['handle' => 'filipino', 'language' => 'fil-PH', 'baseUrl' => 'https://example.test/shop/fil/']);
     $sites = $this->createStub(Sites::class);
-    $sites->method('getCurrentSite')->willReturn($this->currentSite);
-    $sites->method('getPrimarySite')->willReturn($this->currentSite);
-    $sites->method('getAllSites')->willReturn([$this->currentSite, $fil]);
+    $this->primarySite = $this->currentSite;
+    $this->allSites = [$this->currentSite, $fil];
+    $sites->method('getCurrentSite')->willReturnCallback(fn () => $this->currentSite);
+    $sites->method('getPrimarySite')->willReturnCallback(fn () => $this->primarySite);
+    $sites->method('getAllSites')->willReturnCallback(fn () => $this->allSites);
     $app->set('sites', $sites);
     new Module('locale-redirect', $app);
 });
@@ -147,3 +150,52 @@ it('leaves ineligible requests untouched', function (string $skip) {
     $this->app->trigger(Application::EVENT_INIT);
     expect($this->response->getHeaders()->has('Location'))->toBeFalse();
 })->with(['cp', 'action', 'preview', 'live', 'post', 'excluded', 'script']);
+
+it('leaves a tokenized request to Craft so its limited-use token is not spent on a redirect', function (string $url, array $query, ?string $header) {
+    // Craft counts a token use as soon as its route is looked up, and it has
+    // already answered "not an action request" for a request with a token.
+    $route = ['users/impersonate-with-token', ['userId' => 7, 'prevUserId' => 1]];
+    $tokens = $this->createMock(Tokens::class);
+    $tokens->expects($this->once())->method('getTokenRoute')->with('abc')->willReturn($route);
+    $this->app->set('tokens', $tokens);
+    $this->request->method('getIsSiteRequest')->willReturn(true);
+    $this->request->method('getMethod')->willReturn('GET');
+    $this->request->method('getQueryString')->willReturn(http_build_query($query));
+    $this->request->setUrl($url);
+    $this->request->setQueryParams($query);
+    $this->request->getHeaders()->set('Accept-Language', 'fil');
+    if ($header !== null) {
+        $this->request->getHeaders()->set('X-Craft-Token', $header);
+    }
+    $this->app->expects($this->never())->method('end');
+    $this->app->trigger(Application::EVENT_INIT);
+    expect($this->response->getStatusCode())->toBe(200)
+        ->and($this->response->getHeaders()->has('Location'))->toBeFalse()
+        ->and($this->request->getTokenRoute())->toBe($route);
+})->with([
+    'negotiated root' => ['/shop/?token=abc', ['token' => 'abc'], null],
+    'root with a token header' => ['/shop/', [], 'abc'],
+    'path missing its locale prefix' => ['/shop/News?token=abc', ['token' => 'abc'], null],
+]);
+
+it('lets an editor open a disabled site through its site token', function (string $baseUrl, string $path, ?string $location) {
+    // Craft omits disabled sites from the front-end site list, but a signed
+    // site token still makes one the current site.
+    $this->currentSite = new Site(['handle' => 'english', 'language' => 'en-US', 'baseUrl' => $baseUrl, 'enabled' => false]);
+    $this->request->method('getIsSiteRequest')->willReturn(true);
+    $this->request->method('getMethod')->willReturn('GET');
+    $this->request->method('getQueryString')->willReturn('siteToken=signed');
+    $this->request->setUrl('/shop' . $path . '?siteToken=signed');
+    $this->request->setQueryParams(['siteToken' => 'signed']);
+    $this->request->getHeaders()->set('Accept-Language', 'fil');
+    $this->app->expects($location === null ? $this->never() : $this->once())->method('end');
+    $this->app->trigger(Application::EVENT_INIT);
+    expect($this->response->getHeaders()->get('Location'))->toBe($location);
+})->with([
+    'page' => ['https://example.test/shop/en/', '/en/foo', null],
+    'homepage' => ['https://example.test/shop/en/', '/en/', null],
+    'prefix in another case' => ['https://example.test/shop/en/', '/EN/foo', '/shop/en/foo?siteToken=signed'],
+    'page missing the prefix' => ['https://example.test/shop/en/', '/foo', '/shop/en/foo?siteToken=signed'],
+    'homepage of a site at the root' => ['https://example.test/shop/', '/', null],
+    'page of a site at the root' => ['https://example.test/shop/', '/foo', null],
+]);
