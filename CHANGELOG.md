@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file.
 
+## [2.0.4] - 2026-12-29
+
+### Fixed
+
+- Leave requests with a valid Craft token alone, so one-time links such as impersonation URLs run instead of being redirected first.
+- Opening a disabled site through Craft's site token no longer redirects to another site or ends in a redirect loop.
+
 ## [2.0.3] - 2026-12-14
 
 ### Fixed
