@@ -29,9 +29,13 @@ class Module extends BaseModule
     {
         $request = $app->getRequest();
 
+        // Craft spends one use of a token as soon as it is looked up, which the
+        // action check below does. Redirecting would end the request before the
+        // token's route runs, and a limited-use token may not survive a second one.
         if (
             !$request->getIsSiteRequest()
             || $request->getIsActionRequest()
+            || $request->getHadToken()
             || $request->getIsPreview()
             || $request->getIsLivePreview()
             || $request->getMethod() !== 'GET'

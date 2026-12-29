@@ -4,6 +4,7 @@ use craft\config\GeneralConfig;
 use craft\models\Site;
 use craft\services\Config;
 use craft\services\Sites;
+use craft\services\Tokens;
 use craft\web\Application;
 use craft\web\Request;
 use craft\web\Response;
@@ -147,3 +148,30 @@ it('leaves ineligible requests untouched', function (string $skip) {
     $this->app->trigger(Application::EVENT_INIT);
     expect($this->response->getHeaders()->has('Location'))->toBeFalse();
 })->with(['cp', 'action', 'preview', 'live', 'post', 'excluded', 'script']);
+
+it('leaves a tokenized request to Craft so its limited-use token is not spent on a redirect', function (string $url, array $query, ?string $header) {
+    // Craft counts a token use as soon as its route is looked up, and it has
+    // already answered "not an action request" for a request with a token.
+    $route = ['users/impersonate-with-token', ['userId' => 7, 'prevUserId' => 1]];
+    $tokens = $this->createMock(Tokens::class);
+    $tokens->expects($this->once())->method('getTokenRoute')->with('abc')->willReturn($route);
+    $this->app->set('tokens', $tokens);
+    $this->request->method('getIsSiteRequest')->willReturn(true);
+    $this->request->method('getMethod')->willReturn('GET');
+    $this->request->method('getQueryString')->willReturn(http_build_query($query));
+    $this->request->setUrl($url);
+    $this->request->setQueryParams($query);
+    $this->request->getHeaders()->set('Accept-Language', 'fil');
+    if ($header !== null) {
+        $this->request->getHeaders()->set('X-Craft-Token', $header);
+    }
+    $this->app->expects($this->never())->method('end');
+    $this->app->trigger(Application::EVENT_INIT);
+    expect($this->response->getStatusCode())->toBe(200)
+        ->and($this->response->getHeaders()->has('Location'))->toBeFalse()
+        ->and($this->request->getTokenRoute())->toBe($route);
+})->with([
+    'negotiated root' => ['/shop/?token=abc', ['token' => 'abc'], null],
+    'root with a token header' => ['/shop/', [], 'abc'],
+    'path missing its locale prefix' => ['/shop/News?token=abc', ['token' => 'abc'], null],
+]);
